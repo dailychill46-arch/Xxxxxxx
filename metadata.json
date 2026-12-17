@@ -1,0 +1,6 @@
+{
+  "name": "TARA AI",
+  "description": "TARA AI - Advanced Intelligent Assistant with natural Hindi and English female voice support, smart tools, and Gemini AI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
