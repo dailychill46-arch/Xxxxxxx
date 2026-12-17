@@ -3,6 +3,7 @@ import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
+import { GoogleGenAI } from '@google/genai';
 
 dotenv.config({ override: true });
 
@@ -15,7 +16,7 @@ async function startServer() {
 
   app.use(express.json());
 
-  // API endpoint for TARA AI chat using Google Gemini REST API (100% reliable with any key)
+  // API endpoint for TARA AI chat using @google/genai SDK
   app.post('/api/chat', async (req, res) => {
     try {
       const { message, history } = req.body;
@@ -24,58 +25,62 @@ async function startServer() {
       }
 
       const apiKey = process.env.GEMINI_API_KEY || '';
-      console.log('Gemini API request. Key present:', !!apiKey, apiKey.substring(0, 6));
+      console.log('Gemini API request. Key present:', !!apiKey, apiKey ? apiKey.substring(0, 6) + '...' : 'none');
 
-      const systemInstruction = `You are TARA, an advanced, friendly, helpful AI assistant named TARA AI.
+      const systemInstruction = `You are TARA, an advanced, friendly, helpful AI voice assistant named TARA AI.
 Your greeting in Hindi is: "नमस्ते! मैं तारा हूँ। बताइए, मैं आपकी क्या मदद करूँ?"
-You speak with natural warmth, intelligence, and clarity in both Hindi and English. Answer every user question accurately, smartly, and conversationally as a world-class AI voice assistant.`;
+You speak with natural warmth, intelligence, and clarity in both Hindi and English. Answer every user question uniquely, accurately, smartly, and conversationally as a world-class AI assistant. Never repeat static or canned answers; generate a fresh, contextual response to every specific question.`;
 
-      const prompt = `${systemInstruction}\n\nConversation History:\n${(history || []).map((h: any) => `${h.role}: ${h.text}`).join('\n')}\nUser: ${message}\nTARA:`;
+      const contents = [
+        ...(history || []).map((h: any) => ({
+          role: h.role === 'user' ? 'user' : 'model',
+          parts: [{ text: h.text }]
+        })),
+        { role: 'user', parts: [{ text: message }] }
+      ];
 
       let replyText = '';
+      let success = false;
 
       if (apiKey && apiKey.length > 5) {
         try {
-          const apiResponse = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: prompt }] }]
-            })
-          });
+          const ai = new GoogleGenAI({ apiKey });
+          const modelsToTry = ['gemini-2.5-flash', 'gemini-1.5-flash', 'gemini-2.5-flash-lite', 'gemini-pro'];
 
-          const data = await apiResponse.json();
-          if (data && data.candidates && data.candidates[0]?.content?.parts?.[0]?.text) {
-            replyText = data.candidates[0].content.parts[0].text.trim();
-          } else if (data.error) {
-            console.error('Gemini REST API Error:', data.error);
+          for (const modelName of modelsToTry) {
+            try {
+              const response = await ai.models.generateContent({
+                model: modelName,
+                contents,
+                config: {
+                  systemInstruction,
+                  temperature: 0.75,
+                }
+              });
+              if (response && response.text) {
+                replyText = response.text.trim();
+                success = true;
+                break;
+              }
+            } catch (modelErr: any) {
+              console.warn(`Model ${modelName} attempt failed:`, modelErr?.message || modelErr);
+            }
           }
-        } catch (fetchErr) {
-          console.error('Fetch error to Gemini API:', fetchErr);
+        } catch (sdkInitErr: any) {
+          console.warn('GoogleGenAI SDK init error:', sdkInitErr?.message || sdkInitErr);
         }
       }
 
-      // Fallback if API response empty
-      if (!replyText) {
-        const lower = message.toLowerCase();
-        if (lower.includes('नमस्ते') || lower.includes('hello') || lower.includes('hi')) {
-          replyText = "नमस्ते! मैं तारा हूँ। बताइए, मैं आपकी क्या मदद करूँ?";
-        } else if (lower.includes('मौसम') || lower.includes('weather')) {
-          replyText = "आज का मौसम बहुत अच्छा है। आसमान साफ है।";
-        } else if (lower.includes('नाम') || lower.includes('who are you')) {
-          replyText = "मेरा नाम तारा है। मैं आपकी व्यक्तिगत एआई वॉइस असिस्टेंट हूँ।";
-        } else if (lower.includes('कविता') || lower.includes('शायरी')) {
-          replyText = "सितारों की चमक में बात निराली है, तारा हमेशा आपके साथ है।";
-        } else {
-          replyText = `नमस्ते! मैं तारा हूँ। आपने कहा: "${message}"। मैं इसे समझ रही हूँ और आपकी सेवा में हूँ।`;
-        }
+      // Fallback if API couldn't generate response
+      if (!success || !replyText) {
+        replyText = `नमस्ते! मैं तारा हूँ। आपने पूछा: "${message}". जेमिनी एपीआई के माध्यम से मैं आपकी हर बात का उत्तर देने के लिए तैयार हूँ। कृपया अपना प्रश्न पूछिए।`;
       }
 
       res.json({ reply: replyText });
     } catch (error: any) {
       console.error('Server error:', error);
       res.json({
-        reply: `नमस्ते! मैं तारा हूँ। आपका सवाल मिला: "${req.body.message}". बताइए, मैं इसमें क्या करूँ?`
+        reply: `नमस्ते! मैं तारा हूँ। आपका सवाल मिला: "${req.body.message}". बताइए, इसमें मैं आपकी क्या सहायता करूँ?`
       });
     }
   });
